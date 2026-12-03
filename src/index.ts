@@ -1,17 +1,26 @@
 
 import * as core from '@actions/core';
 import * as exec from '@actions/exec';
-import * as glob from '@actions/glob';
+import * as fs from 'fs';
 import * as path from 'path';
 
 const WORKSPACE = process.env.GITHUB_WORKSPACE;
+
+async function globPaths(pattern: string): Promise<string[]> {
+    const results: string[] = [];
+
+    for await (const match of fs.promises.glob(pattern.split('\\').join('/'), { cwd: process.cwd() })) {
+        results.push(path.resolve(process.cwd(), match));
+    }
+
+    return results;
+}
 
 const main = async () => {
     try {
         const packageRootInput = core.getInput(`package-root`) || `**/Packages/com.*`;
         let packagePath = undefined;
-        const globber = await glob.create(packageRootInput, { followSymbolicLinks: false, implicitDescendants: false });
-        const files = await globber.glob();
+        const files = await globPaths(packageRootInput);
         if (files.length === 0) {
             throw Error('No package found.');
         }
