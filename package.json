@@ -1,6 +1,6 @@
 {
   "name": "upm-subtree-split",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "description": "GitHub action to perform subtree split to upm branch.",
   "author": "RageAgainstThePixel",
   "repository": {
@@ -24,18 +24,22 @@
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@actions/exec": "^3.0.0",
-    "@actions/glob": "^0.7.0",
-    "@actions/io": "^3.0.2"
+    "@actions/io": "^3.0.2",
+    "glob": "^15.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
-    "@vercel/ncc": "^0.45.0",
+    "esbuild": "^0.28.2",
     "shx": "^0.4.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "cross-spawn": "^7.0.6"
   },
   "scripts": {
     "build": "npm run clean && npm run bundle",
-    "bundle": "ncc build src/index.ts -o dist --source-map --license licenses.txt",
-    "clean": "npm install && shx rm -rf dist/ out/ node_modules/ && npm ci"
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js --sourcemap --metafile=dist/meta.json --log-level=warning && node scripts/licenses.cjs",
+    "clean": "npm install && shx rm -rf dist/ out/ node_modules/ && npm ci",
+    "typecheck": "tsc --noEmit"
   }
 }
