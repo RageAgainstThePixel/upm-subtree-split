@@ -23209,6 +23209,7 @@ Ue.glob = Ue;
 
 // src/glob.ts
 var fs3 = __toESM(require("fs"));
+var os5 = __toESM(require("os"));
 var path4 = __toESM(require("path"));
 async function create(patterns, options = {}) {
   return { glob: () => match(patterns, options) };
@@ -23225,7 +23226,7 @@ async function match(patterns, options) {
   const found = /* @__PURE__ */ new Set();
   for (const line of lines) {
     const exclude = line.startsWith("!");
-    const pattern = exclude ? line.substring(1).trim() : line;
+    const pattern = expandHome(exclude ? line.substring(1).trim() : line);
     for (const file of await expand(pattern, implicitDescendants, follow)) {
       if (exclude) {
         found.delete(file);
@@ -23236,22 +23237,27 @@ async function match(patterns, options) {
   }
   const results = [];
   for (const file of found) {
-    if (!matchDirectories) {
-      try {
-        const stats = follow ? await fs3.promises.stat(file) : await fs3.promises.lstat(file);
-        if (stats.isDirectory()) {
-          continue;
-        }
-      } catch {
-        continue;
-      }
+    let stats;
+    try {
+      stats = follow ? await fs3.promises.stat(file) : await fs3.promises.lstat(file);
+    } catch {
+      continue;
+    }
+    if (!matchDirectories && stats.isDirectory()) {
+      continue;
     }
     results.push(file);
   }
   return results.sort();
 }
+function expandHome(pattern) {
+  if (pattern !== "~" && !pattern.startsWith("~/") && !(windows && pattern.startsWith("~\\"))) {
+    return pattern;
+  }
+  return W(os5.homedir(), { windowsPathsNoEscape: windows }) + pattern.substring(1);
+}
 async function expand(pattern, implicitDescendants, follow) {
-  const globOptions = { absolute: true, dot: true, follow, windowsPathsNoEscape: windows };
+  const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
   const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
   const matches = (await Ue(searchPatterns, globOptions)).map((file) => path4.resolve(file));
   if (follow) {
@@ -23270,7 +23276,7 @@ function literalRoot(pattern) {
   const segments = pattern.split(windows ? /[\\/]/ : /\//);
   const literal = [];
   for (const segment of segments) {
-    if (ee(segment, { windowsPathsNoEscape: windows })) {
+    if (ee(segment, { nobrace: true, noext: true, windowsPathsNoEscape: windows })) {
       break;
     }
     literal.push(segment);
