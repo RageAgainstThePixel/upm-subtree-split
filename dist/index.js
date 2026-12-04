@@ -23213,42 +23213,88 @@ var path4 = __toESM(require("path"));
 async function create(patterns, options = {}) {
   return { glob: () => match(patterns, options) };
 }
+var windows = process.platform === "win32";
 async function match(patterns, options) {
   const lines = patterns.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith("#"));
-  const include = lines.filter((line) => !line.startsWith("!"));
-  const ignore = lines.filter((line) => line.startsWith("!")).map((line) => line.substring(1).trim());
-  if (include.length === 0) {
+  if (!lines.some((line) => !line.startsWith("!"))) {
     return [];
   }
   const matchDirectories = options.matchDirectories ?? true;
   const implicitDescendants = options.implicitDescendants ?? true;
-  const globOptions = {
-    absolute: true,
-    dot: true,
-    ignore: ignore.flatMap((pattern) => [pattern, `${pattern}/**`]),
-    // backslashes are path separators on Windows, as in @actions/glob
-    windowsPathsNoEscape: true
-  };
-  const found = new Set(await Ue(include, globOptions));
-  if (implicitDescendants) {
-    for (const descendant of await Ue(include.map((pattern) => `${pattern}/**`), globOptions)) {
-      found.add(descendant);
+  const follow = options.followSymbolicLinks ?? true;
+  const found = /* @__PURE__ */ new Set();
+  for (const line of lines) {
+    const exclude = line.startsWith("!");
+    const pattern = exclude ? line.substring(1).trim() : line;
+    for (const file of await expand(pattern, implicitDescendants, follow)) {
+      if (exclude) {
+        found.delete(file);
+      } else {
+        found.add(file);
+      }
     }
   }
   const results = [];
   for (const file of found) {
     if (!matchDirectories) {
       try {
-        if ((await fs3.promises.stat(file)).isDirectory()) {
+        const stats = follow ? await fs3.promises.stat(file) : await fs3.promises.lstat(file);
+        if (stats.isDirectory()) {
           continue;
         }
       } catch {
         continue;
       }
     }
-    results.push(path4.resolve(file));
+    results.push(file);
   }
   return results.sort();
+}
+async function expand(pattern, implicitDescendants, follow) {
+  const globOptions = { absolute: true, dot: true, follow, windowsPathsNoEscape: windows };
+  const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
+  const matches = (await Ue(searchPatterns, globOptions)).map((file) => path4.resolve(file));
+  if (follow) {
+    return matches;
+  }
+  const root = literalRoot(pattern);
+  const results = [];
+  for (const file of matches) {
+    if (!await underSymlink(root, file)) {
+      results.push(file);
+    }
+  }
+  return results;
+}
+function literalRoot(pattern) {
+  const segments = pattern.split(windows ? /[\\/]/ : /\//);
+  const literal = [];
+  for (const segment of segments) {
+    if (ee(segment, { windowsPathsNoEscape: windows })) {
+      break;
+    }
+    literal.push(segment);
+  }
+  return path4.resolve(literal.join("/") || ".");
+}
+async function underSymlink(root, file) {
+  const relative4 = path4.relative(root, file);
+  if (relative4 === "" || relative4.startsWith("..") || path4.isAbsolute(relative4)) {
+    return false;
+  }
+  let current = root;
+  const parents = relative4.split(path4.sep).slice(0, -1);
+  for (const segment of ["", ...parents]) {
+    current = segment ? path4.join(current, segment) : current;
+    try {
+      if ((await fs3.promises.lstat(current)).isSymbolicLink()) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 // src/index.ts
@@ -23257,7 +23303,7 @@ var main = async () => {
   try {
     const packageRootInput = getInput(`package-root`) || `**/Packages/com.*`;
     let packagePath = void 0;
-    const files = await (await create(packageRootInput, { implicitDescendants: false })).glob();
+    const files = await (await create(packageRootInput, { followSymbolicLinks: false, implicitDescendants: false })).glob();
     if (files.length === 0) {
       throw Error("No package found.");
     }

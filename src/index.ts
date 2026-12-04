@@ -10,7 +10,7 @@ const main = async () => {
     try {
         const packageRootInput = core.getInput(`package-root`) || `**/Packages/com.*`;
         let packagePath = undefined;
-        const files = await (await create(packageRootInput, { implicitDescendants: false })).glob();
+        const files = await (await create(packageRootInput, { followSymbolicLinks: false, implicitDescendants: false })).glob();
         if (files.length === 0) {
             throw Error('No package found.');
         }
