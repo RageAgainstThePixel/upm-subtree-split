@@ -23223,20 +23223,21 @@ async function match(patterns, options) {
   const matchDirectories = options.matchDirectories ?? true;
   const implicitDescendants = options.implicitDescendants ?? true;
   const follow = options.followSymbolicLinks ?? true;
-  const found = /* @__PURE__ */ new Set();
+  const found = /* @__PURE__ */ new Map();
   for (const line of lines) {
     const exclude = line.startsWith("!");
     const pattern = expandHome(exclude ? line.substring(1).trim() : line);
     for (const file of await expand(pattern, implicitDescendants, follow)) {
+      const key = windows ? file.toLowerCase() : file;
       if (exclude) {
-        found.delete(file);
-      } else {
-        found.add(file);
+        found.delete(key);
+      } else if (!found.has(key)) {
+        found.set(key, file);
       }
     }
   }
   const results = [];
-  for (const file of found) {
+  for (const file of found.values()) {
     let stats;
     try {
       stats = follow ? await fs3.promises.stat(file) : await fs3.promises.lstat(file);
@@ -23260,17 +23261,45 @@ async function expand(pattern, implicitDescendants, follow) {
   const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
   const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
   const matches = (await Ue(searchPatterns, globOptions)).map((file) => path4.resolve(file));
-  if (follow) {
-    return matches;
-  }
   const root = literalRoot(pattern);
   const results = [];
+  const realpaths = /* @__PURE__ */ new Map();
   for (const file of matches) {
-    if (!await underSymlink(root, file)) {
+    const skip = follow ? await throughCycle(root, file, realpaths) : await underSymlink(root, file);
+    if (!skip) {
       results.push(file);
     }
   }
   return results;
+}
+function parentChain(root, file) {
+  const relative4 = path4.relative(root, file);
+  if (relative4 === "" || relative4.startsWith("..") || path4.isAbsolute(relative4)) {
+    return [];
+  }
+  const chain = [root];
+  for (const segment of relative4.split(path4.sep).slice(0, -1)) {
+    chain.push(path4.join(chain[chain.length - 1], segment));
+  }
+  return chain;
+}
+async function throughCycle(root, file, realpaths) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const directory of parentChain(root, file)) {
+    if (!realpaths.has(directory)) {
+      const real2 = await fs3.promises.realpath(directory).catch(() => null);
+      realpaths.set(directory, real2 && windows ? real2.toLowerCase() : real2);
+    }
+    const real = realpaths.get(directory);
+    if (!real) {
+      return false;
+    }
+    if (seen.has(real)) {
+      return true;
+    }
+    seen.add(real);
+  }
+  return false;
 }
 function literalRoot(pattern) {
   const segments = pattern.split(windows ? /[\\/]/ : /\//);
@@ -23284,16 +23313,9 @@ function literalRoot(pattern) {
   return path4.resolve(literal.join("/") || ".");
 }
 async function underSymlink(root, file) {
-  const relative4 = path4.relative(root, file);
-  if (relative4 === "" || relative4.startsWith("..") || path4.isAbsolute(relative4)) {
-    return false;
-  }
-  let current = root;
-  const parents = relative4.split(path4.sep).slice(0, -1);
-  for (const segment of ["", ...parents]) {
-    current = segment ? path4.join(current, segment) : current;
+  for (const directory of parentChain(root, file)) {
     try {
-      if ((await fs3.promises.lstat(current)).isSymbolicLink()) {
+      if ((await fs3.promises.lstat(directory)).isSymbolicLink()) {
         return true;
       }
     } catch {
